@@ -9,8 +9,3 @@ export const stores = {
   primeGaming: ['luna.amazon.com', 'amazon.com', 'amazon.de', 'amazon.fr', 'amazon.co.uk',
     'amazon.it', 'amazon.es', 'amazon.ca', 'amazon.nl', 'amazon.com.be', 'amazon.pl', 'amazon.se']
 }
-
-export function belongs(store, cookie) {
-  const host = cookie.domain.replace(/^\./, '')
-  return stores[store].some(domain => host === domain || host.endsWith('.' + domain))
-}

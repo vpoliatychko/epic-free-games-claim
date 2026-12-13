@@ -56,3 +56,29 @@ test('poll offset and commands survive restart together, deduplicate and rollbac
   assert.deepEqual(disk.inbox.map(m=>m.text),['/pause','/start'])
   assert.equal(disk.offset,7)
 })
+
+import { accounts } from './accounts.mjs'
+import { mkdtemp,rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+test('cancel, failed verification and interrupted relink preserve history, switching accounts resets it',async t=>{
+  const root=await mkdtemp(tmpdir()+'/profiles-')
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  let result='connected'
+  const open=async path=>({begin:async()=>{},end:async save=>save?result:'cancelled',
+    status:async()=>({path}),close:async()=>{}})
+  let a=await accounts(root,open)
+  const link=async save=>{ await a.begin('steam'); return a.end(save) }
+  await link(true)
+  const old=await a.status()
+  await link(false)
+  result='signed_out'
+  assert.equal(await link(true),'signed_out')
+  await a.begin('steam')
+  a=await accounts(root,open)
+  assert.deepEqual(await a.status(),old)
+  result='connected'
+  await link(true)
+  assert.notDeepEqual(await a.status(),old)
+  await a.unlink('steam')
+  assert.deepEqual((await accounts(root,open)).linked(),[])
+})

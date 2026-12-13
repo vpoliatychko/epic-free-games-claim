@@ -9,3 +9,4 @@
 .env
 *.fgc
 /server/node_modules
+/compose.local.yaml

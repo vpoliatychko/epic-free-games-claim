@@ -1,0 +1,10 @@
+* { box-sizing:border-box }
+body { margin:0; background:var(--tg-theme-bg-color,#131923); color:var(--tg-theme-text-color,#f7faff); font:16px/1.5 system-ui }
+main { height:100dvh; display:flex; flex-direction:column }
+header,footer { display:flex; padding:12px 16px; align-items:center; justify-content:space-between; gap:12px }
+section { margin:auto; max-width:32rem; padding:20px; overflow:auto }
+iframe { width:100%; flex:1; border:none; min-height:0 }
+button { width:100%; padding:13px; font:inherit; font-weight:600; background:var(--tg-theme-button-color,#2485d8); color:var(--tg-theme-button-text-color,white); border:0; border-radius:12px }
+#cancel { background:transparent; border:1px solid currentColor; color:inherit }
+[hidden] { display:none }
+button:disabled { opacity:.55 }

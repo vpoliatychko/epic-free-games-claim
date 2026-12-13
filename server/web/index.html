@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вхід у магазин</title>
+<link rel="stylesheet" href="/style.css">
+<script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+<script defer src="/app.js"></script>
+<main>
+  <header><strong>Віддалений браузер</strong><span id="time"></span></header>
+  <section id="info">
+    <h2>Вхід на сервері</h2>
+    <p>Ви відкриєте Chromium на сервері бота. Його адміністратор може бачити екран, введені дані й використовувати вашу сесію. Продовжуйте лише на довіреному сервері.</p>
+    <p>Перевірте адресу магазину перед входом. Для клавіатури на телефоні розгорніть бічну панель noVNC. Після входу натисніть «Готово».</p>
+    <button id="start">Відкрити браузер</button>
+  </section>
+  <iframe hidden title="Chromium" id="desktop"></iframe>
+  <footer hidden><button id="cancel">Закрити</button><button id="done" disabled>Готово</button></footer>
+</main>
+</html>

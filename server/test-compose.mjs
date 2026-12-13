@@ -10,7 +10,7 @@ for (const [name,service] of Object.entries(project.services)) {
     service.environment={FIXTURE:'yes',SLOTS:service.environment.SLOTS}
     service.network_mode='none'
     service.security_opt=project.services.worker1.security_opt
-    service.command=['node','server/check-mini.mjs']
+    service.command=['sleep','infinity']
 
   } else service.command=['node','server/worker.mjs','fixture']
 }

@@ -27,10 +27,26 @@ jobs:
       - name: Exercise Telegram, desktop isolation and crash recovery
         run: |
           node server/test-compose.mjs > "$RUNNER_TEMP/test.json"
-          stack() { docker compose --project-directory . -p claimer-ci -f "$RUNNER_TEMP/test.json" "$@"; }
-          trap 'stack down --volumes' EXIT
-          stack run --rm claimer
-          stack run --rm claimer node server/check-desktop.mjs
+          flags=(--project-directory . -p claimer-ci -f "$RUNNER_TEMP/test.json")
+          stack() { docker compose "${flags[@]}" --profile workers "$@"; }
+          idle() {
+            for i in {1..15}; do
+              if [ "$(stack ps --services --status running)" = claimer ]; then return; fi
+              sleep 1
+            done
+            stack ps -a
+            return 1
+          }
+          stack up -d claimer
+          server/launcher.sh "${flags[@]}" &
+          launcher=$!
+          trap 'kill "$launcher" || true; stack down --volumes' EXIT
+          idle
+          stack exec -T claimer node server/check-mini.mjs
+          idle
+          stack exec -T claimer node server/check-desktop.mjs
+          idle
+          stack start worker1
           stack kill worker1
-          stack up -d --wait worker1
-          stack run --rm claimer node server/check-desktop.mjs
+          stack exec -T claimer node server/check-desktop.mjs
+          idle

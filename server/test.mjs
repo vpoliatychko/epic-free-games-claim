@@ -137,6 +137,10 @@ test('generated workers have no network, bot credentials or shared profile volum
   const seen=new Set()
   for (let i=1;i<=5;i++) {
     const worker=project.services['worker'+i]
+    assert.deepEqual(worker.profiles,['workers'])
+    assert.equal(worker.restart,'no')
+    assert.equal(worker.image,project.services.claimer.image)
+    assert.equal(project.services.claimer.depends_on,undefined)
     assert.equal(worker.network_mode,'none')
     assert.equal(worker.environment.CHROMIUM_SANDBOX,'true')
     assert.equal(worker.environment.TELEGRAM_BOT_TOKEN,undefined)

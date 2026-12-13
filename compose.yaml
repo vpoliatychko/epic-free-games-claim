@@ -1,17 +1,139 @@
-services:
-  claimer:
-    build: .
-    init: true
-    restart: unless-stopped
-    security_opt: ["no-new-privileges:true"]
-    cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, KILL]
-    shm_size: 1gb
-    stop_grace_period: 45s
-    env_file: .env
-    ports:
-      - "127.0.0.1:8080:8080"
-    volumes:
-      - profiles:/data
-volumes:
-  profiles:
+{
+  "services": {
+    "claimer": {
+      "build": ".",
+      "init": true,
+      "restart": "unless-stopped",
+      "user": "1000:1000",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "stop_grace_period": "45s",
+      "environment": {
+        "SLOTS": "2",
+        "TELEGRAM_BOT_TOKEN": "${TELEGRAM_BOT_TOKEN:-}",
+        "TELEGRAM_ALLOWLIST": "${TELEGRAM_ALLOWLIST:-}",
+        "MINI_APP_URL": "${MINI_APP_URL:-}"
+      },
+      "ports": [
+        "127.0.0.1:8080:8080"
+      ],
+      "volumes": [
+        "profiles:/data",
+        "ipc1:/channels/1",
+        "ipc2:/channels/2"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1))"
+        ],
+        "interval": "30s",
+        "timeout": "5s",
+        "retries": 3
+      },
+      "depends_on": {
+        "worker1": {
+          "condition": "service_healthy"
+        },
+        "worker2": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "worker1": {
+      "build": ".",
+      "init": true,
+      "restart": "unless-stopped",
+      "user": "1000:1000",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true",
+        "seccomp=./server/seccomp.json"
+      ],
+      "stop_grace_period": "45s",
+      "hostname": "browser1",
+      "network_mode": "none",
+      "shm_size": "1gb",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "require('net').connect('/ipc/rpc').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+        ],
+        "start_period": "10s",
+        "start_interval": "1s",
+        "interval": "30s",
+        "timeout": "4s",
+        "retries": 3
+      },
+      "environment": {
+        "CHROMIUM_SANDBOX": "true"
+      },
+      "command": [
+        "node",
+        "server/worker.mjs"
+      ],
+      "volumes": [
+        "ipc1:/ipc",
+        "vault1:/vault"
+      ]
+    },
+    "worker2": {
+      "build": ".",
+      "init": true,
+      "restart": "unless-stopped",
+      "user": "1000:1000",
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true",
+        "seccomp=./server/seccomp.json"
+      ],
+      "stop_grace_period": "45s",
+      "hostname": "browser2",
+      "network_mode": "none",
+      "shm_size": "1gb",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "node",
+          "-e",
+          "require('net').connect('/ipc/rpc').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+        ],
+        "start_period": "10s",
+        "start_interval": "1s",
+        "interval": "30s",
+        "timeout": "4s",
+        "retries": 3
+      },
+      "environment": {
+        "CHROMIUM_SANDBOX": "true"
+      },
+      "command": [
+        "node",
+        "server/worker.mjs"
+      ],
+      "volumes": [
+        "ipc2:/ipc",
+        "vault2:/vault"
+      ]
+    }
+  },
+  "volumes": {
+    "profiles": {},
+    "ipc1": {},
+    "vault1": {},
+    "ipc2": {},
+    "vault2": {}
+  }
+}

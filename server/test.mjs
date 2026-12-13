@@ -82,3 +82,9 @@ test('cancel, failed verification and interrupted relink preserve history, switc
   await a.unlink('steam')
   assert.deepEqual((await accounts(root,open)).linked(),[])
 })
+
+import { publicIP } from './egress.mjs'
+test('egress only accepts public IPv4',()=>{
+  for (const ip of ['127.0.0.1','::1','192.168.1.2','172.17.0.1','10.0.0.1','169.254.169.254','100.100.100.200','168.63.129.16','::ffff:10.0.0.1']) assert.equal(publicIP(ip),false)
+  assert.equal(publicIP('1.1.1.1'),true)
+})

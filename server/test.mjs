@@ -30,3 +30,29 @@ test('Telegram signature, expiry and ambiguous fields',()=>{
   assert.equal(telegramId(valid+'&user=x','test'),undefined)
   assert.equal(telegramId(signed(100),'test'),undefined)
 })
+
+import { queue,receive } from './queue.mjs'
+test('slow users do not block other IDs, failures release slots and FIFO survives',async()=>{
+  const run = queue(2)
+  const events=[]
+  const gate=Promise.withResolvers()
+  const first=run('a',async()=>{await gate.promise; events.push(1); throw Error()})
+  const next=run('a',()=>events.push(2))
+  await run('b',()=>events.push(0))
+  assert.deepEqual(events,[0])
+  gate.resolve()
+  await assert.rejects(first)
+  await next
+  assert.deepEqual(events,[0,1,2])
+})
+test('poll offset and commands survive restart together, deduplicate and rollback failed writes',()=>{
+  const state={inbox:[]}
+  const updates=[{update_id:5,message:{text:'/pause'}},{update_id:6,message:{text:'private'}}]
+  assert.throws(()=>receive(state,updates,()=>42,()=>{throw Error()}))
+  assert.equal(state.offset,undefined)
+  let disk
+  receive(state,updates,()=>42,()=>{disk=structuredClone(state)})
+  receive(disk,updates,()=>42,()=>{})
+  assert.deepEqual(disk.inbox.map(m=>m.text),['/pause','/start'])
+  assert.equal(disk.offset,7)
+})

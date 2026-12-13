@@ -5,6 +5,8 @@ import { desktop } from './desktop.mjs'
 import { miniApp } from './mini.mjs'
 import { stores } from './session.mjs'
 
+import { queue, receive, log } from './queue.mjs'
+
 process.umask(0o077)
 const token = process.env.TELEGRAM_BOT_TOKEN
 if (!token) throw Error('Missing TELEGRAM_BOT_TOKEN')
@@ -14,8 +16,10 @@ chownSync('/data',0,0)
 chmodSync('/data',0o711)
 const file = '/data/state.json'
 const state = existsSync(file) ? JSON.parse(readFileSync(file)) : {users:{},pins:{}}
+state.inbox ??= []
+const run = queue()
 function save() {
-  writeFileSync(file+'.tmp', JSON.stringify(state))
+  writeFileSync(file+'.tmp', JSON.stringify(state),{flush:true})
   renameSync(file+'.tmp',file)
 }
 const browsers = new Map()
@@ -123,7 +127,11 @@ async function handle(id, message) {
   }
   const browser = browserFor(id)
   if (command === '/claim') {
-    await browser.send('claim')
+    if (!message.dispatched) {
+      await browser.send('claim')
+      message.dispatched = true
+      save()
+    }
     return tell(id,'Запит передано. Якщо перевірка вже триває, другу не буде запущено.')
   }
   if (command !== '/status') await browser.active(command === '/resume')
@@ -139,7 +147,7 @@ async function notify(id,user) {
   if (changes.length) {
     try { await tell(id,changes.join('\n')) }
     catch {
-      console.warn('Notification failed',id)
+      log('notification_failed',id)
       return
     }
   }
@@ -155,31 +163,51 @@ async function stop() {
 }
 process.on('SIGTERM',stop)
 process.on('SIGINT',stop)
-for (;;) {
-  for (const [id,user] of Object.entries(state.users)) {
-    if (mini.busy(id) || !allowed(id,list,state.pins) || !user.stores.length) continue
-    try { await notify(id,user) }
-    catch {
-      console.warn('Profile unavailable',id)
-      await browsers.get(id)?.close().catch(()=>{})
-      browsers.delete(id)
-    }
+const scheduled = new Set()
+function dispatch() {
+  for (const item of state.inbox) {
+    const {id} = item
+    if (scheduled.has(id)) continue
+    scheduled.add(id)
+    run(id,async()=>{
+      if (allowed(id,list,state.pins)) {
+        for (let attempt=0; attempt<3; attempt++) {
+          try { await handle(id,item); break }
+          catch (error) {
+            log('command_failed',id,error)
+            if (attempt < 2) await delay(1000 * (attempt+1))
+            else await tell(id,'Команда не завершена. Перевірте /status.').catch(()=>{})
+          }
+        }
+      }
+      state.inbox = state.inbox.filter(i=>i.key !== item.key)
+      save()
+    }).finally(()=>{scheduled.delete(id); dispatch()})
   }
+}
+async function monitor() {
+  for (;;) {
+    await Promise.all(Object.entries(state.users).map(([id,user])=>run(id,async()=>{
+      if (mini.busy(id) || !allowed(id,list,state.pins) || !user.stores.length) return
+      try { await notify(id,user) }
+      catch (error) {
+        log('profile_unavailable',id,error)
+        await browsers.get(id)?.close().catch(()=>{})
+        browsers.delete(id)
+      }
+    })))
+    await delay(20000)
+  }
+}
+dispatch()
+void monitor()
+for (;;) {
   try {
     const updates = await api('getUpdates',{offset:state.offset,timeout:20,allowed_updates:['message']})
-    for (const update of updates) {
-      const id = authorize(update.message,list,state.pins)
-      state.offset = update.update_id+1
-      save()
-      if (!id) continue
-      try { await handle(id,update.message) }
-      catch {
-        console.warn('Command failed',id)
-        await tell(id,'Не вдалося виконати команду. Перевірте стан через /status або повторіть /link.').catch(()=>{})
-      }
-    }
-  } catch {
-    console.warn('Polling failed, retrying')
+    receive(state,updates,message=>authorize(message,list,state.pins),save)
+    dispatch()
+  } catch (error) {
+    log('poll_failed',undefined,error)
     await delay(5000)
   }
 }

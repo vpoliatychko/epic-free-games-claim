@@ -25,18 +25,25 @@ export async function accounts(root,open) {
     current[store]=name
     await discard(previous)
   }
-  async function sleep() {
-    await Promise.allSettled([...running.values()].map(b=>b.close()))
+  async function sleep(pause=false) {
+    await Promise.allSettled([...running.values()].map(async b=>{
+      try { if(pause) await b.active(false) }
+      finally { await b.close() }
+    }))
     running.clear()
   }
-  async function get(store) {
+  async function get(store,paused=false) {
     if (!current[store] || pending) throw Error('Store unavailable')
     if (!running.has(store)) {
       const browser = await open(root+'/'+current[store],[store],false)
       running.set(store,browser)
-      if ((await browser.status()).active===false) await browser.active(true)
     }
-    return running.get(store)
+    const browser=running.get(store)
+    try {
+      const {active}=await browser.status()
+      if ((active!==false)===paused) await browser.active(!paused)
+      return browser
+    } catch(error) { await sleep(); throw error }
   }
   const linked=()=>Object.keys(stores).filter(s=>current[s])
   async function end(save) {
@@ -79,17 +86,17 @@ export async function accounts(root,open) {
       await sleep()
       if (current[store]) await commit(store,undefined)
     },
-    async status() {
+    async status(paused=false) {
       const results={}
       for (const store of linked()) {
-        const browser=await get(store)
+        const browser=await get(store,paused)
         try { results[store]=await browser.status() }
         catch (error) { await sleep(); throw error }
       }
       return results
     },
-    async claim(key) {
-      for (const store of linked()) await (await get(store)).claim(key)
+    async claim(key,paused=false) {
+      for (const store of linked()) await (await get(store,paused)).claim(key)
     }
   }
 }

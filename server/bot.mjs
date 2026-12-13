@@ -137,18 +137,19 @@ async function handle(id, message) {
   }
   const browser = browserFor(id)
   if (command === '/claim') {
-    if (user.paused) return tell(id,'Спершу відновіть роботу через /resume.')
     if (!message.dispatched) {
-      await browser.claim(message.key)
+      await browser.claim(message.key,user.paused)
+      if(user.paused) user.manualUntil=Date.now()+15*60000
       message.dispatched = true
       save()
     }
     return tell(id,'Запит передано. Якщо перевірка вже триває, другу не буде запущено.')
   }
   if (command !== '/status') {
+    delete user.manualUntil
     user.paused=command==='/pause'
     save()
-    if (user.paused) await browser.close()
+    if (user.paused) await browser.close(true)
   }
   if (!user.paused) await notify(id,user)
   return tell(id,report(user))
@@ -157,7 +158,7 @@ async function handle(id, message) {
 async function notify(id,user) {
   const browser=browserFor(id)
   const linked=await browser.linked()
-  const status=await browser.status()
+  const status=await browser.status(user.paused)
   const {last,changes}=notifications(user.last, status)
   if (changes.length) {
     try { await tell(id,changes.join('\n').slice(0,4000)) }
@@ -203,11 +204,18 @@ const monitoring=new Set()
 async function monitor() {
   for (;;) {
     for (const [id,user] of Object.entries(state.users)) {
-      if (monitoring.has(id) || !allowed(id,list,state.pins) || user.paused || !user.slot) continue
+      if (monitoring.has(id) || !allowed(id,list,state.pins) || (user.paused && !user.manualUntil) || !user.slot) continue
       monitoring.add(id)
       run(id,async()=>{
-        if (mini.busy(id) || user.paused) return
-        try { await notify(id,user) }
+        if (mini.busy(id) || (user.paused && !user.manualUntil)) return
+        try {
+          await notify(id,user)
+          if (user.paused && user.manualUntil<=Date.now()) {
+            await browserFor(id).close(true)
+            delete user.manualUntil
+            save()
+          }
+        }
         catch (error) {
           log('profile_unavailable',id,error)
           await browsers.get(id)?.close().catch(()=>{})

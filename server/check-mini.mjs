@@ -90,6 +90,7 @@ try {
   await command('/status',/Розклад увімкнено/)
   await command('/claim',/Запит передано/)
   await command('/pause',/Розклад на паузі/)
+  await command('/claim',/Запит передано/)
   await command('/resume',/Розклад увімкнено/)
   await command('/unlink steam',/Профіль магазину видалено/)
   assert.deepEqual(await browser.linked(),[])

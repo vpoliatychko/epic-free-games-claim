@@ -1,0 +1,16 @@
+[Unit]
+Description=Free Game Claimer worker launcher
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+User=claimer
+WorkingDirectory=/opt/epic-free-games-claim
+ExecStart=/opt/epic-free-games-claim/server/launcher.sh -f compose.yaml -f compose.https.yaml
+Restart=always
+RestartSec=5
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

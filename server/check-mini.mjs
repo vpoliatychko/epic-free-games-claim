@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
-import { chromium } from './session.mjs'
+import { chromium } from './playwright.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { desktop } from './desktop.mjs'
 
@@ -89,8 +89,10 @@ try {
   await assert.rejects(desktop('43',1).linked())
   await command('/status',/Розклад увімкнено/)
   await command('/claim',/Запит передано/)
+  await reply(/Перевірку завершено/)
   await command('/pause',/Розклад на паузі/)
   await command('/claim',/Запит передано/)
+  await reply(/Перевірку завершено/)
   await command('/resume',/Розклад увімкнено/)
   await command('/unlink steam',/Профіль магазину видалено/)
   assert.deepEqual(await browser.linked(),[])

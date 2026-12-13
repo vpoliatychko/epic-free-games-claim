@@ -106,7 +106,7 @@ test('only changed library entries are shown without private URL parameters',()=
   assert.deepEqual(notifications(last,data).changes,['Потрібен вхід — /link steam'])
 })
 
-test('worker failures release broken browsers and pause releases active profiles',async t=>{
+test('success and failure always release the browser',async t=>{
   const root=await mkdtemp(tmpdir()+'/restart-')
   t.after(()=>rm(root,{recursive:true,force:true}))
   let broken=false,live=0
@@ -126,7 +126,7 @@ test('worker failures release broken browsers and pause releases active profiles
   assert.equal(live,0)
   broken=false
   await manager.status()
-  assert.equal(live,1)
+  assert.equal(live,0)
   await manager.sleep()
   assert.equal(live,0)
 })
@@ -146,4 +146,22 @@ test('generated workers have no network, bot credentials or shared profile volum
       seen.add(volume)
     }
   }
+})
+
+import { schedule, due, enqueue } from './schedule.mjs'
+test('Kyiv cron respects DST, coalesces missed runs and allows manual checks during pause',()=>{
+  const cron=schedule()
+  assert.equal(cron.nextRun(new Date('2026-07-01T00:00Z')).toISOString(),'2026-07-01T06:00:00.000Z')
+  assert.equal(cron.nextRun(new Date('2026-12-01T00:00Z')).toISOString(),'2026-12-01T07:00:00.000Z')
+  const user={stores:['steam','gog'],nextAt:100}
+  assert.equal(due(user,99),false)
+  assert.equal(due(user,20000),true)
+  assert.equal(enqueue(user,'scheduled'),true)
+  assert.equal(enqueue(user,'duplicate',true),false)
+  assert.equal(due(user,30000),false)
+  delete user.job
+  user.paused=true
+  assert.equal(due(user,30000),false)
+  assert.equal(enqueue(user,'manual',true),true)
+  assert.deepEqual(user.job.remaining,['steam','gog'])
 })

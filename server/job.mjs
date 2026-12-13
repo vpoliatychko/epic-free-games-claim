@@ -1,0 +1,86 @@
+import { once } from 'node:events'
+import { existsSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync,spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { accounts } from './accounts.mjs'
+import { launch } from './browser.mjs'
+import { proxy } from './egress.mjs'
+
+import { stores } from './session.mjs'
+
+process.umask(0o077)
+
+const owner='/vault/owner'
+
+const socket='/ipc/vnc'
+process.env.DISPLAY=':101'
+process.env.XAUTHORITY='/tmp/desktop.auth'
+process.env.BROWSER_PROXY='http://127.0.0.1:3128'
+proxy('/ipc/https')
+let x, expiry
+async function display() {
+  rmSync(socket,{force:true})
+  execFileSync('xauth',['-q'],{input:'add :101 . '+randomBytes(16).toString('hex')+'\n',stdio:['pipe','ignore','ignore']})
+  x=spawn('Xtigervnc',[':101','-geometry','900x760','-depth','24','-nolisten','tcp',
+    '-auth',process.env.XAUTHORITY,'-rfbport','-1','-rfbunixpath',socket,'-SecurityTypes','None',
+    '-localhost','-SendCutText=0','-AcceptCutText=0','-SendPrimary=0','-noreset'],{stdio:'ignore'})
+  for(let i=0;i<100 && !existsSync(socket);i++) await delay(50)
+  if (!existsSync(socket)) throw Error('Display unavailable')
+}
+async function stopDisplay() {
+  clearTimeout(expiry)
+  if (x?.exitCode===null && !x.signalCode) {
+    const exited=once(x,'exit')
+    x.kill()
+    await exited
+  }
+  x=undefined
+  rmSync(socket,{force:true})
+}
+const manager=await accounts('/vault',async(path,enabled,remote)=>
+  launch(path,'/app/extension',enabled,undefined,remote))
+async function end(save) {
+  clearTimeout(expiry)
+  try { return await manager.end(save) }
+  finally { await stopDisplay() }
+}
+async function dispatch({id,action,store,key}) {
+  if (!/^[1-9]\d*$/.test(id) || typeof id!=='string') throw Error()
+  if (!existsSync(owner)) writeFileSync(owner,id,{flag:'wx'})
+  if (readFileSync(owner,'utf8')!==id) throw Error('Wrong slot')
+  if (store && !Object.hasOwn(stores,store)) throw Error()
+  switch(action) {
+    case 'begin':
+      if (x) throw Error('Busy')
+      try {
+        await display()
+        await manager.begin(store)
+        expiry=setTimeout(stop,610000)
+      } catch (error) { await stopDisplay(); throw error }
+      break
+    case 'confirm': return end(true)
+    case 'cancel': return end(false)
+    case 'unlink': return manager.unlink(store)
+    case 'linked': return manager.linked()
+    case 'sleep': return manager.sleep()
+    case 'status': return manager.status()
+    case 'claim': return manager.claim(store,key)
+    default: throw Error('Unknown action')
+  }
+}
+
+async function stop() {
+  try { await end(false); await manager.sleep() }
+  finally { process.exit(0) }
+}
+process.once('SIGTERM',stop)
+process.once('disconnect',stop)
+process.on('message',async request=>{
+  try {
+    const value=await dispatch(request)
+    process.send({value,keep:!!x})
+  } catch (error) {
+    process.send({failed:true,keep:!!x})
+  }
+})

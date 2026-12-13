@@ -3,6 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "license": "GPL-3.0-only",
-  "scripts": {"test": "node --test test.mjs"},
-  "dependencies": {"ws": "8.23.2"}
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "croner": "11.1.0",
+    "ws": "8.23.2"
+  }
 }

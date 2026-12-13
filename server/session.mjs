@@ -1,6 +1,3 @@
-import { createRequire } from 'node:module'
-
-export const { chromium } = createRequire(new URL('../wxt-dev-wxt/package.json', import.meta.url))('playwright')
 export const stores = {
   epic: ['store.epicgames.com', 'epicgames.com'],
   steam: ['store.steampowered.com', 'steampowered.com', 'steamcommunity.com'],

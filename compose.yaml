@@ -14,6 +14,8 @@
       "stop_grace_period": "45s",
       "environment": {
         "SLOTS": "2",
+        "CLAIM_CRON": "${CLAIM_CRON:-0 9,21 * * *}",
+        "CLAIM_TZ": "${CLAIM_TZ:-Europe/Kyiv}",
         "TELEGRAM_BOT_TOKEN": "${TELEGRAM_BOT_TOKEN:-}",
         "TELEGRAM_ALLOWLIST": "${TELEGRAM_ALLOWLIST:-}",
         "MINI_APP_URL": "${MINI_APP_URL:-}"

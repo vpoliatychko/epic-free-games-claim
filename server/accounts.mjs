@@ -11,7 +11,7 @@ export async function accounts(root,open) {
     if (e.code==='ENOENT') return {}
     throw e
   })
-  const running = new Map()
+  let currentBrowser
   let pending
   async function discard(name) {
     if (name && /^account-[a-f0-9-]{36}$/.test(name)) await rm(root+'/'+name,{recursive:true,force:true})
@@ -25,25 +25,18 @@ export async function accounts(root,open) {
     current[store]=name
     await discard(previous)
   }
-  async function sleep(pause=false) {
-    await Promise.allSettled([...running.values()].map(async b=>{
-      try { if(pause) await b.active(false) }
-      finally { await b.close() }
-    }))
-    running.clear()
+  async function sleep() {
+    await currentBrowser?.close()
+    currentBrowser=undefined
   }
-  async function get(store,paused=false) {
-    if (!current[store] || pending) throw Error('Store unavailable')
-    if (!running.has(store)) {
-      const browser = await open(root+'/'+current[store],[store],false)
-      running.set(store,browser)
-    }
-    const browser=running.get(store)
+  async function once(store,key) {
+    if (pending || currentBrowser || !current[store]) throw Error('Store unavailable')
+    const browser=await open(root+'/'+current[store],[store],false)
+    currentBrowser=browser
     try {
-      const {active}=await browser.status()
-      if ((active!==false)===paused) await browser.active(!paused)
-      return browser
-    } catch(error) { await sleep(); throw error }
+      if (key!==undefined) await browser.claim(key)
+      return await browser.status()
+    } finally { await sleep() }
   }
   const linked=()=>Object.keys(stores).filter(s=>current[s])
   async function end(save) {
@@ -86,17 +79,11 @@ export async function accounts(root,open) {
       await sleep()
       if (current[store]) await commit(store,undefined)
     },
-    async status(paused=false) {
+    async status() {
       const results={}
-      for (const store of linked()) {
-        const browser=await get(store,paused)
-        try { results[store]=await browser.status() }
-        catch (error) { await sleep(); throw error }
-      }
+      for (const store of linked()) results[store]=await once(store)
       return results
     },
-    async claim(key,paused=false) {
-      for (const store of linked()) await (await get(store,paused)).claim(key)
-    }
+    claim:once
   }
 }

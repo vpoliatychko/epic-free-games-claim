@@ -1,4 +1,5 @@
-import { chromium, stores } from './session.mjs'
+import { stores } from './session.mjs'
+import { chromium } from './playwright.mjs'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -27,7 +28,7 @@ export async function launch(profile, folder, enabled, executablePath, remote = 
     const set = values => evaluate(v=>chrome.storage.local.set(v),values)
     const send = action => evaluate(action=>chrome.runtime.sendMessage({target:'background',action}),action)
     const toggles = Object.fromEntries(Object.keys(stores).map(s=>[s+'Check',enabled.includes(s)]))
-    await set(toggles)
+    await set({...toggles,active:false})
     const status = () => evaluate(async names=>{
       const keys = names.flatMap(s=>[s+'LoggedIn',s+'Games'])
       const data = await chrome.storage.local.get(['counter','active','lastOpened',...keys])
@@ -44,7 +45,21 @@ export async function launch(profile, folder, enabled, executablePath, remote = 
       async claim(key) {
         const previous = await evaluate(()=>chrome.storage.local.get('serverClaimUpdate'))
         if (previous.serverClaimUpdate===key) return
+        // runtime.sendMessage acknowledges immediately. The background
+        // writes its run summary only after completing the claim loop.
+        const lastRun=()=>evaluate(async()=>{
+          const {activityLog=[],isClaiming}=await chrome.storage.local.get(['activityLog','isClaiming'])
+          return !isClaiming && activityLog.findLast(row=>row.text.startsWith('run (Claim now'))?.at
+        })
+        const previousRun=await lastRun()
         await send('claim')
+        const deadline=Date.now()+30*60000
+        for (;;) {
+          await delay(1000)
+          const at=await lastRun()
+          if (at && at!==previousRun) break
+          if (Date.now()>=deadline) throw Error('Claim timeout')
+        }
         await set({serverClaimUpdate:key})
       },
       async begin(store) {

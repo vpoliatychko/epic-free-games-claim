@@ -12,6 +12,6 @@ for (const [name,service] of Object.entries(project.services)) {
     service.security_opt=project.services.worker1.security_opt
     service.command=['node','server/check-mini.mjs']
 
-  } else service.command=['node','server/fixture-worker.mjs']
+  } else service.command=['node','server/worker.mjs','fixture']
 }
 console.log(JSON.stringify(project))

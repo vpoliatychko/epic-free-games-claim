@@ -7,6 +7,7 @@ import { notifications } from './notifications.mjs'
 import { gateway } from './egress.mjs'
 import { stores } from './session.mjs'
 
+import { schedule, due, enqueue } from './schedule.mjs'
 import { queue, receive, log } from './queue.mjs'
 
 process.umask(0o077)
@@ -23,6 +24,15 @@ const state = existsSync(file) ? JSON.parse(readFileSync(file)) : {users:{},pins
 if (Object.values(state.users).some(u=>u.slot>slots)) throw Error('Increase worker slots to match state.json')
 state.inbox ??= []
 const run = queue()
+const calendar=schedule(process.env.CLAIM_CRON,process.env.CLAIM_TZ)
+const nextTime=()=>calendar.nextRun().getTime()
+const localTime=ms=>new Date(ms).toLocaleString('uk-UA',{timeZone:process.env.CLAIM_TZ??'Europe/Kyiv'})
+const scheduleId=JSON.stringify([process.env.CLAIM_CRON,process.env.CLAIM_TZ])
+for (const user of Object.values(state.users)) {
+  if (state.scheduleId!==scheduleId || !user.nextAt) user.nextAt=nextTime()
+}
+state.scheduleId=scheduleId
+save()
 function save() {
   writeFileSync(file+'.tmp', JSON.stringify(state),{flush:true})
   renameSync(file+'.tmp',file)
@@ -46,6 +56,7 @@ export const mini = miniApp({
   healthy:()=>Date.now()-lastPoll<75000,
   begin:(id,store)=>run(id,async()=>{
     state.users[id] ??= {stores:[],signedOut:[]}
+    if (state.users[id].job) throw Error('Checking stores')
     const browser=browserFor(id)
     await browser.begin(store)
     return browser.socket
@@ -57,6 +68,7 @@ export const mini = miniApp({
     const result=await browser.end(confirmed)
     if (result==='connected') {
       user.stores=await browser.linked()
+      user.nextAt ??= nextTime()
       user.last ??= {}
       user.last[store]={loggedIn:true,count:0,owned:[]}
       save()
@@ -92,6 +104,9 @@ const help = `/link магазин — прив’язати або оновит
 
 function report(user) {
   return [user.paused?'Розклад на паузі':'Розклад увімкнено',
+    ...(user.job?['Перевірка у черзі або виконується']:[]),
+    ...(!user.paused?['Наступна перевірка — '+localTime(user.nextAt)]:[]),
+    ...(user.checkedAt?['Остання спроба — '+localTime(user.checkedAt)]:[]),
     ...user.stores.map(s=>{
       const data=user.last?.[s]
       return s+' — '+({true:'вхід підтверджено',false:'потрібен вхід'}[data?.loggedIn]??'стан невідомий')+
@@ -108,6 +123,7 @@ async function handle(id, message) {
     return tell(id,'Доступ до віддаленого браузера закрито.')
   }
   if (mini.busy(id)) return tell(id,'Відкрито браузер. Завершіть вхід або надішліть /cancel.')
+  if (user?.job && ['/link','/unlink'].includes(command)) return tell(id,'Дочекайтеся завершення перевірки.')
   if (command === '/link' && store) {
     if (!user?.slot && Math.max(0,...Object.values(state.users).map(u=>u.slot??0))>=slots)
       return tell(id,'Немає вільних профілів. Адміністратор має додати контейнер.')
@@ -135,39 +151,42 @@ async function handle(id, message) {
       keyboard:[buttons.slice(0,3),buttons.slice(3),[{text:'/status'},{text:'/claim'}]],resize_keyboard:true
     }})
   }
-  const browser = browserFor(id)
   if (command === '/claim') {
     if (!message.dispatched) {
-      await browser.claim(message.key,user.paused)
-      if(user.paused) user.manualUntil=Date.now()+15*60000
+      enqueue(user,'manual-'+message.key,true)
       message.dispatched = true
       save()
     }
     return tell(id,'Запит передано. Якщо перевірка вже триває, другу не буде запущено.')
   }
   if (command !== '/status') {
-    delete user.manualUntil
     user.paused=command==='/pause'
+    if (!user.paused) user.nextAt=nextTime()
     save()
-    if (user.paused) await browser.close(true)
   }
-  if (!user.paused) await notify(id,user)
   return tell(id,report(user))
 }
 
-async function notify(id,user) {
-  const browser=browserFor(id)
-  const linked=await browser.linked()
-  const status=await browser.status(user.paused)
-  const {last,changes}=notifications(user.last, status)
-  if (changes.length) {
-    try { await tell(id,changes.join('\n').slice(0,4000)) }
-    catch(error) { log('notification_failed',id,error); return }
+async function check(id,user) {
+  const job=user.job
+  const store=job.remaining[0]
+  try {
+    const status=await browserFor(id).claim(store,job.key)
+    const {last,changes}=notifications(user.last,{[store]:status})
+    user.last={...user.last,...last}
+    if(changes.length) (user.alerts??=[]).push(...changes)
+  } catch(error) {
+    log('check_failed',id,error)
+    job.failed.push(store)
   }
-  if (JSON.stringify(last)!==JSON.stringify(user.last) || linked.join()!==user.stores.join()) {
-    Object.assign(user,{last,stores:linked})
-    save()
+  job.remaining.shift()
+  if (!job.remaining.length || (user.paused && !job.manual)) {
+    user.checkedAt=Date.now()
+    if (job.failed.length) (user.alerts??=[]).push('Не вдалося перевірити — '+job.failed.join(', '))
+    else if (job.manual) (user.alerts??=[]).push('Перевірку завершено.')
+    delete user.job
   }
+  save()
 }
 
 async function stop() {
@@ -200,30 +219,35 @@ function dispatch() {
     }).finally(()=>{scheduled.delete(id); dispatch()})
   }
 }
-const monitoring=new Set()
+// Keep command handling responsive while a checkout is in progress.
+// A single drain loop bounds automated and manual checks to one Chromium.
 async function monitor() {
   for (;;) {
+    let worked=false
     for (const [id,user] of Object.entries(state.users)) {
-      if (monitoring.has(id) || !allowed(id,list,state.pins) || (user.paused && !user.manualUntil) || !user.slot) continue
-      monitoring.add(id)
-      run(id,async()=>{
-        if (mini.busy(id) || (user.paused && !user.manualUntil)) return
+      if (!allowed(id,list,state.pins) || !user.slot || mini.busy(id)) continue
+      if (due(user,Date.now())) {
+        enqueue(user,'scheduled-'+user.nextAt)
+        user.nextAt=nextTime()
+        save()
+      }
+      if (user.job && !user.job.manual && user.paused) {
+        delete user.job
+        save()
+      }
+      if (user.job) {
+        worked=true
+        await check(id,user)
+      }
+      if (user.alerts?.length) {
         try {
-          await notify(id,user)
-          if (user.paused && user.manualUntil<=Date.now()) {
-            await browserFor(id).close(true)
-            delete user.manualUntil
-            save()
-          }
-        }
-        catch (error) {
-          log('profile_unavailable',id,error)
-          await browsers.get(id)?.close().catch(()=>{})
-          browsers.delete(id)
-        }
-      }).finally(()=>monitoring.delete(id))
+          await tell(id,user.alerts.join('\n').slice(0,4000))
+          delete user.alerts
+          save()
+        } catch(error) { log('notification_failed',id,error) }
+      }
     }
-    await delay(20000)
+    if (!worked) await delay(2000)
   }
 }
 dispatch()

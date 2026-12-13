@@ -3,7 +3,7 @@ const count=Number(process.argv[2]??2)
 if (!Number.isInteger(count)||count<1||count>100) throw Error('Expected 1..100 slots')
 const base={build:'.',init:true,restart:'unless-stopped',user:'1000:1000',cap_drop:['ALL'],
   security_opt:['no-new-privileges:true'],stop_grace_period:'45s'}
-const claimer={...base,environment:{SLOTS:String(count),TELEGRAM_BOT_TOKEN:'${TELEGRAM_BOT_TOKEN:-}',TELEGRAM_ALLOWLIST:'${TELEGRAM_ALLOWLIST:-}',MINI_APP_URL:'${MINI_APP_URL:-}'},
+const claimer={...base,environment:{SLOTS:String(count),CLAIM_CRON:'${CLAIM_CRON:-0 9,21 * * *}',CLAIM_TZ:'${CLAIM_TZ:-Europe/Kyiv}',TELEGRAM_BOT_TOKEN:'${TELEGRAM_BOT_TOKEN:-}',TELEGRAM_ALLOWLIST:'${TELEGRAM_ALLOWLIST:-}',MINI_APP_URL:'${MINI_APP_URL:-}'},
   ports:['127.0.0.1:8080:8080'],volumes:['profiles:/data'],
   healthcheck:{test:['CMD','node','-e',"fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1))"],
     interval:'30s',timeout:'5s',retries:3}}

@@ -23,7 +23,7 @@ export function queue(limit = 4) {
 // Acknowledge only after the minimal command is part of the same disk snapshot.
 // Never store arbitrary Telegram messages or attachments.
 export function receive(state,updates,authorize,save) {
-  const before = structuredClone(state)
+  const before = {inbox:[...state.inbox],pins:{...state.pins},offset:state.offset}
   try {
     for (const update of updates) {
       if (update.update_id < (state.offset ?? 0)) continue

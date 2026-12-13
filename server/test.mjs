@@ -64,7 +64,8 @@ test('cancel, failed verification and interrupted relink preserve history, switc
   const root=await mkdtemp(tmpdir()+'/profiles-')
   t.after(()=>rm(root,{recursive:true,force:true}))
   let result='connected'
-  const open=async path=>({begin:async()=>{},end:async save=>save?result:'cancelled',
+  let persisted='connected'
+  const open=async path=>({verify:async()=>persisted,begin:async()=>{},end:async save=>save?result:'cancelled',
     status:async()=>({path}),close:async()=>{}})
   let a=await accounts(root,open)
   const link=async save=>{ await a.begin('steam'); return a.end(save) }
@@ -77,6 +78,10 @@ test('cancel, failed verification and interrupted relink preserve history, switc
   a=await accounts(root,open)
   assert.deepEqual(await a.status(),old)
   result='connected'
+  persisted='unknown'
+  assert.equal(await link(true),'unknown')
+  assert.deepEqual(await a.status(),old)
+  persisted='connected'
   await link(true)
   assert.notDeepEqual(await a.status(),old)
   await a.unlink('steam')
@@ -87,4 +92,41 @@ import { publicIP } from './egress.mjs'
 test('egress only accepts public IPv4',()=>{
   for (const ip of ['127.0.0.1','::1','192.168.1.2','172.17.0.1','10.0.0.1','169.254.169.254','100.100.100.200','168.63.129.16','::ffff:10.0.0.1']) assert.equal(publicIP(ip),false)
   assert.equal(publicIP('1.1.1.1'),true)
+})
+
+import { notifications } from './notifications.mjs'
+test('only changed library entries are shown without private URL parameters',()=>{
+  const old={steam:{count:1,owned:['https://store.steampowered.com/app/10'],loggedIn:true}}
+  const game={title:'Example',claimed:true,link:'https://store.steampowered.com/app/20?code=private'}
+  const data={steam:{counter:2,steamLoggedIn:true,steamGames:[game,{...game,link:'https://bad.example/'}]}}
+  const {last,changes}=notifications(old,data)
+  assert.deepEqual(changes,['steam — отримано ігор: 1','У бібліотеці — Example https://store.steampowered.com/app/20'])
+  assert.deepEqual(notifications(last,data).changes,[])
+  data.steam.steamLoggedIn=false
+  assert.deepEqual(notifications(last,data).changes,['Потрібен вхід — /link steam'])
+})
+
+test('worker failures release broken browsers and pause releases active profiles',async t=>{
+  const root=await mkdtemp(tmpdir()+'/restart-')
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  let broken=false,live=0
+  const manager=await accounts(root,async()=>{
+    live++
+    return {
+      begin:async()=>{},end:async()=> 'connected',verify:async()=> 'connected',
+      status:async()=>{ if(broken) throw Error('closed'); return {active:true} },
+      close:async()=>{live--}
+    }
+  })
+  await manager.begin('epic')
+  await manager.end(true)
+  await manager.status()
+  broken=true
+  await assert.rejects(manager.status())
+  assert.equal(live,0)
+  broken=false
+  await manager.status()
+  assert.equal(live,1)
+  await manager.sleep()
+  assert.equal(live,0)
 })

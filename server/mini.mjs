@@ -39,7 +39,7 @@ async function asset(path,res) {
   res.end(content)
 }
 
-export function miniApp({origin,token,allowed,begin,end}) {
+export function miniApp({origin,token,allowed,begin,end,healthy=()=>true}) {
   if (new URL(origin).origin !== origin || !origin.startsWith('https://')) throw Error('Set MINI_APP_URL to HTTPS origin without trailing slash')
   const pending = new Map()
   const sessions = new Map()
@@ -54,7 +54,7 @@ export function miniApp({origin,token,allowed,begin,end}) {
     session.vnc?.destroy()
     try {
       await session.ready.catch(()=>{})
-      await end(session.id,session.store,save)
+      return await end(session.id,session.store,save)
     } finally { sessions.delete(session.id) }
   }
   const abort = session => finish(session,false).catch(()=>console.warn('Desktop cleanup failed'))
@@ -85,6 +85,7 @@ export function miniApp({origin,token,allowed,begin,end}) {
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' "+origin.replace('https:','wss:')+"; frame-ancestors 'self' https://web.telegram.org https://*.web.telegram.org")
     try {
+      if(req.url==='/health') return res.writeHead(healthy()?200:503).end()
       if(req.method === 'GET') return await asset(req.url.split('?')[0],res)
       if(req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') throw Error()
       let body = ''
@@ -98,8 +99,8 @@ export function miniApp({origin,token,allowed,begin,end}) {
       if(req.url !== '/finish') throw Error()
       const session = [...sessions.values()].find(s=>s.control === data.control)
       if(!session || session.closing || !allowed(session.id) || (data.save && !session.ws)) throw Error()
-      await finish(session,data.save === true)
-      res.end('{}')
+      const result=await finish(session,data.save === true)
+      res.end(JSON.stringify({result}))
     } catch { res.writeHead(403).end() }
   })
   server.on('upgrade',(req,connection,head)=>{
@@ -133,6 +134,7 @@ export function miniApp({origin,token,allowed,begin,end}) {
       pending.set(id,{nonce,store,expires:Date.now()+600000})
       return origin+'/?link='+nonce
     },
+    revoke:id=>pending.delete(id),
     async cancel(id) {
       pending.delete(id)
       if (sessions.has(id)) await finish(sessions.get(id),false)

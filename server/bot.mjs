@@ -1,8 +1,10 @@
-import { chmodSync, chownSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { allowed, authorize, whitelist } from './access.mjs'
 import { desktop } from './desktop.mjs'
 import { miniApp } from './mini.mjs'
+import { notifications } from './notifications.mjs'
+import { gateway } from './egress.mjs'
 import { stores } from './session.mjs'
 
 import { queue, receive, log } from './queue.mjs'
@@ -12,10 +14,13 @@ const token = process.env.TELEGRAM_BOT_TOKEN
 if (!token) throw Error('Missing TELEGRAM_BOT_TOKEN')
 delete process.env.TELEGRAM_BOT_TOKEN
 const list = whitelist(process.env.TELEGRAM_ALLOWLIST)
-chownSync('/data',0,0)
-chmodSync('/data',0o711)
+const slots=Number(process.env.SLOTS)
+if (!Number.isInteger(slots) || slots<1) throw Error('Missing worker slots')
+for(let i=1;i<=slots;i++) gateway('/channels/'+i+'/https')
+let lastPoll=0
 const file = '/data/state.json'
 const state = existsSync(file) ? JSON.parse(readFileSync(file)) : {users:{},pins:{}}
+if (Object.values(state.users).some(u=>u.slot>slots)) throw Error('Increase worker slots to match state.json')
 state.inbox ??= []
 const run = queue()
 function save() {
@@ -26,42 +31,42 @@ const browsers = new Map()
 function browserFor(id) {
   const user = state.users[id]
   if (!user.slot) {
-    user.slot = 1 + Math.max(0,...Object.values(state.users).map(u=>u.slot ?? 0))
+    const next = 1 + Math.max(0,...Object.values(state.users).map(u=>u.slot ?? 0))
+    if (next>slots) throw Error('Not enough worker slots')
+    user.slot = next
     save()
   }
-  if (!browsers.has(id)) browsers.set(id,desktop(id,user.slot,user.stores))
+  if (!browsers.has(id)) browsers.set(id,desktop(id,user.slot))
   return browsers.get(id)
 }
 
 const mini = miniApp({
   origin:process.env.MINI_APP_URL,token,
   allowed:id=>allowed(id,list,state.pins),
-  async begin(id,store) {
-    state.users[id] ??= {stores:[],count:0,signedOut:[]}
-    const browser = browserFor(id)
+  healthy:()=>Date.now()-lastPoll<75000,
+  begin:(id,store)=>run(id,async()=>{
+    state.users[id] ??= {stores:[],signedOut:[]}
+    const browser=browserFor(id)
     await browser.begin(store)
     return browser.socket
-  },
-  async end(id,store,confirmed) {
-    const user = state.users[id]
-    const browser = browsers.get(id)
-    try {
-      await browser.end(confirmed)
-      if (confirmed) {
-        if (!user.stores.includes(store)) user.stores.push(store)
-        user.signedOut = user.signedOut.filter(s=>s!==store)
-        save()
-        tell(id,'Магазин '+store+' увімкнено. Перевірте вхід через /claim і /status.').catch(()=>{})
-      } else if (!user.stores.includes(store)) {
-        await browser.unlink(store)
-      }
-    } finally {
-      if (!user.stores.length) {
-        await browser?.close().catch(()=>{})
-        browsers.delete(id)
-      }
+  }),
+  end:(id,store,confirmed)=>run(id,async()=>{
+    const user=state.users[id]
+    const browser=browsers.get(id)
+    if (!browser) return 'cancelled'
+    const result=await browser.end(confirmed)
+    if (result==='connected') {
+      user.stores=await browser.linked()
+      user.last ??= {}
+      user.last[store]={loggedIn:true,count:0,owned:[]}
+      save()
     }
-  }
+    if (confirmed) {
+      const message={connected:'Вхід підтверджено',signed_out:'Вхід не виконано',unknown:'Не вдалося підтвердити вхід'}
+      tell(id,store+' — '+(message[result]??'Сеанс завершено')).catch(()=>{})
+    }
+    return result
+  })
 })
 mini.server.listen(8080,'0.0.0.0')
 
@@ -77,7 +82,7 @@ async function api(method, body) {
 const tell = (id,text) => api('sendMessage',{chat_id:id,text})
 const help = `/link магазин — прив’язати або оновити сесію
 /cancel — закрити віддалений доступ
-/unlink магазин — видалити cookies і вимкнути магазин
+/unlink магазин — видалити профіль магазину та його історію
 /status — стан і кількість ігор
 /claim — перевірити зараз
 /pause — призупинити розклад
@@ -85,11 +90,13 @@ const help = `/link магазин — прив’язати або оновит
 Магазини — ${Object.keys(stores).join(', ')}
 Не надсилайте паролі або відкриті cookies.`
 
-function report(user, status) {
-  return [status.active === false ? 'Розклад на паузі' : 'Розклад увімкнено',
-    'Підтверджено ігор — '+(status.counter ?? 0),
-    ...user.stores.map(s => s+' — '+({true:'вхід підтверджено', false:'потрібен вхід'}[status[s+'LoggedIn']] ?? 'вхід не перевірено'))
-  ].join('\n')
+function report(user) {
+  return [user.paused?'Розклад на паузі':'Розклад увімкнено',
+    ...user.stores.map(s=>{
+      const data=user.last?.[s]
+      return s+' — '+({true:'вхід підтверджено',false:'потрібен вхід'}[data?.loggedIn]??'стан невідомий')+
+        ' · отримано '+(data?.count??0)
+    })].join('\n')
 }
 
 async function handle(id, message) {
@@ -102,22 +109,25 @@ async function handle(id, message) {
   }
   if (mini.busy(id)) return tell(id,'Відкрито браузер. Завершіть вхід або надішліть /cancel.')
   if (command === '/link' && store) {
+    if (!user?.slot && Math.max(0,...Object.values(state.users).map(u=>u.slot??0))>=slots)
+      return tell(id,'Немає вільних профілів. Адміністратор має додати контейнер.')
     const url = mini.invite(id,store)
     return api('sendMessage',{chat_id:id,
       text:'Вхід у '+store+' на сервері бота. Кнопка одноразова, діє 10 хвилин. Не передавайте її іншим. /cancel скасує вхід.',
       reply_markup:{inline_keyboard:[[{text:'Відкрити '+store,web_app:{url}}]]}})
   }
   if (command === '/unlink' && store) {
-    await mini.cancel(id)
+    mini.revoke(id)
     if (!user?.stores.includes(store)) return tell(id,'Магазин не підключено.')
     await browserFor(id).unlink(store)
+    if (user.last) delete user.last[store]
     user.stores = user.stores.filter(s => s !== store)
     save()
     if (!user.stores.length) {
       await browsers.get(id).close()
       browsers.delete(id)
     }
-    return tell(id,'Cookies видалено. Для відкликання сесії скористайтеся налаштуваннями магазину.')
+    return tell(id,'Профіль магазину видалено. Для відкликання сесії скористайтеся налаштуваннями магазину.')
   }
   if (!user?.stores.length || !['/claim','/pause','/resume','/status'].includes(command)) {
     const buttons = Object.keys(stores).map(s=>({text:'/link '+s}))
@@ -127,32 +137,34 @@ async function handle(id, message) {
   }
   const browser = browserFor(id)
   if (command === '/claim') {
+    if (user.paused) return tell(id,'Спершу відновіть роботу через /resume.')
     if (!message.dispatched) {
-      await browser.send('claim')
+      await browser.claim(message.key)
       message.dispatched = true
       save()
     }
     return tell(id,'Запит передано. Якщо перевірка вже триває, другу не буде запущено.')
   }
-  if (command !== '/status') await browser.active(command === '/resume')
-  return tell(id,report(user,await browser.status()))
+  if (command !== '/status') {
+    user.paused=command==='/pause'
+    save()
+    if (user.paused) await browser.close()
+  }
+  if (!user.paused) await notify(id,user)
+  return tell(id,report(user))
 }
 
 async function notify(id,user) {
-  const status = await browserFor(id).status()
-  const count = status.counter ?? 0
-  const signedOut = user.stores.filter(s => status[s+'LoggedIn'] === false)
-  const changes = signedOut.filter(s => !user.signedOut.includes(s)).map(s => 'Потрібен вхід — /link '+s)
-  if (count > user.count) changes.unshift('Отримано нових ігор — '+(count-user.count))
+  const browser=browserFor(id)
+  const linked=await browser.linked()
+  const status=await browser.status()
+  const {last,changes}=notifications(user.last, status)
   if (changes.length) {
-    try { await tell(id,changes.join('\n')) }
-    catch {
-      log('notification_failed',id)
-      return
-    }
+    try { await tell(id,changes.join('\n').slice(0,4000)) }
+    catch(error) { log('notification_failed',id,error); return }
   }
-  if (count !== user.count || signedOut.join() !== user.signedOut.join()) {
-    Object.assign(user,{count,signedOut})
+  if (JSON.stringify(last)!==JSON.stringify(user.last) || linked.join()!==user.stores.join()) {
+    Object.assign(user,{last,stores:linked})
     save()
   }
 }
@@ -164,12 +176,14 @@ async function stop() {
 process.on('SIGTERM',stop)
 process.on('SIGINT',stop)
 const scheduled = new Set()
+const cancelQueue=queue()
 function dispatch() {
   for (const item of state.inbox) {
     const {id} = item
     if (scheduled.has(id)) continue
     scheduled.add(id)
-    run(id,async()=>{
+    const execute=item.text==='/cancel'?cancelQueue:run
+    execute(id,async()=>{
       if (allowed(id,list,state.pins)) {
         for (let attempt=0; attempt<3; attempt++) {
           try { await handle(id,item); break }
@@ -185,17 +199,22 @@ function dispatch() {
     }).finally(()=>{scheduled.delete(id); dispatch()})
   }
 }
+const monitoring=new Set()
 async function monitor() {
   for (;;) {
-    await Promise.all(Object.entries(state.users).map(([id,user])=>run(id,async()=>{
-      if (mini.busy(id) || !allowed(id,list,state.pins) || !user.stores.length) return
-      try { await notify(id,user) }
-      catch (error) {
-        log('profile_unavailable',id,error)
-        await browsers.get(id)?.close().catch(()=>{})
-        browsers.delete(id)
-      }
-    })))
+    for (const [id,user] of Object.entries(state.users)) {
+      if (monitoring.has(id) || !allowed(id,list,state.pins) || user.paused || !user.slot) continue
+      monitoring.add(id)
+      run(id,async()=>{
+        if (mini.busy(id) || user.paused) return
+        try { await notify(id,user) }
+        catch (error) {
+          log('profile_unavailable',id,error)
+          await browsers.get(id)?.close().catch(()=>{})
+          browsers.delete(id)
+        }
+      }).finally(()=>monitoring.delete(id))
+    }
     await delay(20000)
   }
 }
@@ -204,6 +223,7 @@ void monitor()
 for (;;) {
   try {
     const updates = await api('getUpdates',{offset:state.offset,timeout:20,allowed_updates:['message']})
+    lastPoll=Date.now()
     receive(state,updates,message=>authorize(message,list,state.pins),save)
     dispatch()
   } catch (error) {

@@ -20,7 +20,8 @@ async function finish(save) {
   if (closing) return
   closing = true
   try {
-    await post('/finish',{control,save})
+    const {result}=await post('/finish',{control,save})
+    if (save && result!=='connected') return message('Вхід не підтверджено. Запросіть нову кнопку через /link.')
     message(save ? 'Магазин увімкнено. Перевірте стан у боті.' : 'Віддалений доступ закрито.')
     tg.close()
   } catch { message('Сеанс завершено. Перевірте /status у боті.') }

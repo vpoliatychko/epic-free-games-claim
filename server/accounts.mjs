@@ -45,7 +45,16 @@ export async function accounts(root,open) {
     try {
       const result=await browser.end(save)
       await browser.close()
-      if (result==='connected') await commit(store,name)
+      if (result==='connected') {
+        // A session cookie can disappear across a Chromium restart. Check
+        // the persisted profile before retiring the previous generation.
+        const reopened=await open(root+'/'+name,[store],false)
+        try {
+          const persisted=await reopened.verify(store)
+          if(persisted!=='connected') return persisted
+        } finally { await reopened.close() }
+        await commit(store,name)
+      }
       return result
     } finally {
       pending=undefined
@@ -79,8 +88,8 @@ export async function accounts(root,open) {
       }
       return results
     },
-    async claim() {
-      for (const store of linked()) await (await get(store)).send('claim')
+    async claim(key) {
+      for (const store of linked()) await (await get(store)).claim(key)
     }
   }
 }

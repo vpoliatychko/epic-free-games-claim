@@ -41,6 +41,12 @@ export async function launch(profile, folder, enabled, executablePath, remote = 
     let login
     return {
       status,active,send,close:()=>context.close(),
+      async claim(key) {
+        const previous = await evaluate(()=>chrome.storage.local.get('serverClaimUpdate'))
+        if (previous.serverClaimUpdate===key) return
+        await send('claim')
+        await set({serverClaimUpdate:key})
+      },
       async begin(store) {
         await active(false)
         const tab = await context.newPage()
@@ -50,7 +56,9 @@ export async function launch(profile, folder, enabled, executablePath, remote = 
       },
       async end(save) {
         if (!login || !save) return 'cancelled'
-        const {store} = login
+        return this.verify(login.store)
+      },
+      async verify(store) {
         // Discard any old signal from an earlier page and ask the upstream
         // content script to inspect a fresh load of the store.
         for (const tab of context.pages()) if (tab!==page) await tab.close().catch(()=>{})

@@ -45,7 +45,7 @@ async function end(save) {
   try { return await manager.end(save) }
   finally { await stopDisplay() }
 }
-async function dispatch({id,action,store}) {
+async function dispatch({id,action,store,key}) {
   if (!/^[1-9]\d*$/.test(id) || typeof id!=='string') throw Error()
   if (!existsSync(owner)) writeFileSync(owner,id,{flag:'wx'})
   if (readFileSync(owner,'utf8')!==id) throw Error('Wrong slot')
@@ -68,7 +68,7 @@ async function dispatch({id,action,store}) {
     case 'claim':
       clearTimeout(leased)
       leased=setTimeout(()=>run('worker',()=>manager.sleep()),180000)
-      return manager[action]()
+      return manager[action](key)
     default: throw Error('Unknown action')
   }
 }

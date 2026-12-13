@@ -137,10 +137,12 @@ test('generated workers have no network, bot credentials or shared profile volum
   const seen=new Set()
   for (let i=1;i<=5;i++) {
     const worker=project.services['worker'+i]
-    assert.deepEqual(worker.profiles,['workers'])
+    assert.equal(worker.profiles,undefined)
+    assert.equal(worker.labels['org.freegameclaimer.worker'],'true')
+    assert.match(worker.command[2],/if \[ -f \/ipc\/wake \]/)
     assert.equal(worker.restart,'no')
     assert.equal(worker.image,project.services.claimer.image)
-    assert.equal(project.services.claimer.depends_on,undefined)
+    assert.equal(project.services.claimer.depends_on.controller.condition,'service_healthy')
     assert.equal(worker.network_mode,'none')
     assert.equal(worker.environment.CHROMIUM_SANDBOX,'true')
     assert.equal(worker.environment.TELEGRAM_BOT_TOKEN,undefined)
@@ -168,4 +170,29 @@ test('Kyiv cron respects DST, coalesces missed runs and allows manual checks dur
   assert.equal(due(user,30000),false)
   assert.equal(enqueue(user,'manual',true),true)
   assert.deepEqual(user.job.remaining,['steam','gog'])
+})
+
+test('only the networkless controller has an Engine socket and the offline stack has no host bindings',()=>{
+  const generate=file=>JSON.parse(execFileSync('node',[new URL(file,import.meta.url).pathname]))
+  const {services}=generate('./compose.mjs')
+  const {controller,claimer}=services
+  assert.equal(controller.network_mode,'none')
+  assert.equal(controller.read_only,true)
+  assert.deepEqual(controller.cap_drop,['ALL'])
+  assert.deepEqual(Object.keys(controller.environment).sort(),['PROJECT','SLOTS'])
+  assert.deepEqual(controller.volumes.filter(v=>typeof v==='string'),['signals:/wake:ro'])
+  assert.ok(claimer.volumes.includes('signals:/wake'))
+  for(const [name,service] of Object.entries(services)) {
+    const bindings=service.volumes.filter(v=>v.type==='bind')
+    assert.equal(bindings.length,name==='controller'?1:0)
+    if (name==='controller') {
+      assert.equal(bindings[0].target,'/run/docker.sock')
+      assert.equal(bindings[0].bind.create_host_path,false)
+    } else assert.doesNotMatch(JSON.stringify(service),/docker\.sock/)
+  }
+  const fixture=generate('./test-compose.mjs')
+  for(const service of Object.values(fixture.services)) {
+    assert.equal(service.network_mode,'none')
+    assert.ok(service.volumes.every(v=>typeof v==='string' && Object.hasOwn(fixture.volumes,v.split(':')[0])))
+  }
 })

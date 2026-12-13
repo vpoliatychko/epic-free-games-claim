@@ -18,8 +18,9 @@ const list = whitelist(process.env.TELEGRAM_ALLOWLIST)
 const slots=Number(process.env.SLOTS)
 if (!Number.isInteger(slots) || slots<1) throw Error('Missing worker slots')
 for(let i=1;i<=slots;i++) {
-  // A Docker restart preserves /tmp, but no RPC from the previous bot is still waiting.
-  rmSync('/tmp/wake-'+i,{force:true})
+  // Requests from a previous process are no longer waiting for RPC.
+  rmSync('/wake/'+i,{force:true})
+  rmSync('/channels/'+i+'/wake',{force:true})
   gateway('/channels/'+i+'/https')
 }
 let lastPoll=0

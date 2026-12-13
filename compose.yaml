@@ -1,18 +1,66 @@
 {
   "services": {
-    "claimer": {
-      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
-      "init": true,
-      "restart": "unless-stopped",
-      "user": "1000:1000",
+    "controller": {
       "cap_drop": [
         "ALL"
       ],
       "security_opt": [
         "no-new-privileges:true"
       ],
+      "build": "./server/controller",
+      "pull_policy": "build",
+      "restart": "unless-stopped",
+      "init": true,
+      "network_mode": "none",
+      "read_only": true,
+      "environment": {
+        "PROJECT": "${COMPOSE_PROJECT_NAME}",
+        "SLOTS": "2"
+      },
+      "volumes": [
+        "signals:/wake:ro",
+        {
+          "type": "bind",
+          "source": "${DOCKER_SOCKET:-/var/run/docker.sock}",
+          "target": "/run/docker.sock",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/controller",
+          "check"
+        ],
+        "interval": "60s",
+        "timeout": "12s",
+        "start_period": "15s",
+        "start_interval": "1s",
+        "retries": 3
+      }
+    },
+    "claimer": {
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
+      "init": true,
+      "user": "1000:1000",
       "stop_grace_period": "45s",
       "build": ".",
+      "pull_policy": "build",
+      "restart": "unless-stopped",
+      "depends_on": {
+        "controller": {
+          "condition": "service_healthy"
+        }
+      },
       "environment": {
         "SLOTS": "2",
         "CLAIM_CRON": "${CLAIM_CRON:-0 9,21 * * *}",
@@ -26,6 +74,7 @@
       ],
       "volumes": [
         "profiles:/data",
+        "signals:/wake",
         "ipc1:/channels/1",
         "ipc2:/channels/2"
       ],
@@ -42,10 +91,6 @@
       }
     },
     "worker1": {
-      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
-      "init": true,
-      "restart": "no",
-      "user": "1000:1000",
       "cap_drop": [
         "ALL"
       ],
@@ -53,20 +98,25 @@
         "no-new-privileges:true",
         "seccomp=./server/seccomp.json"
       ],
+      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
+      "init": true,
+      "user": "1000:1000",
       "stop_grace_period": "45s",
-      "profiles": [
-        "workers"
-      ],
+      "restart": "no",
       "pull_policy": "never",
       "hostname": "browser1",
       "network_mode": "none",
       "shm_size": "1gb",
+      "labels": {
+        "org.freegameclaimer.worker": "true"
+      },
       "environment": {
         "CHROMIUM_SANDBOX": "true"
       },
       "command": [
-        "node",
-        "server/worker.mjs"
+        "sh",
+        "-ec",
+        "if [ -f /ipc/wake ]; then exec node server/worker.mjs; fi"
       ],
       "volumes": [
         "ipc1:/ipc",
@@ -74,10 +124,6 @@
       ]
     },
     "worker2": {
-      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
-      "init": true,
-      "restart": "no",
-      "user": "1000:1000",
       "cap_drop": [
         "ALL"
       ],
@@ -85,20 +131,25 @@
         "no-new-privileges:true",
         "seccomp=./server/seccomp.json"
       ],
+      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
+      "init": true,
+      "user": "1000:1000",
       "stop_grace_period": "45s",
-      "profiles": [
-        "workers"
-      ],
+      "restart": "no",
       "pull_policy": "never",
       "hostname": "browser2",
       "network_mode": "none",
       "shm_size": "1gb",
+      "labels": {
+        "org.freegameclaimer.worker": "true"
+      },
       "environment": {
         "CHROMIUM_SANDBOX": "true"
       },
       "command": [
-        "node",
-        "server/worker.mjs"
+        "sh",
+        "-ec",
+        "if [ -f /ipc/wake ]; then exec node server/worker.mjs; fi"
       ],
       "volumes": [
         "ipc2:/ipc",
@@ -108,6 +159,7 @@
   },
   "volumes": {
     "profiles": {},
+    "signals": {},
     "ipc1": {},
     "vault1": {},
     "ipc2": {},

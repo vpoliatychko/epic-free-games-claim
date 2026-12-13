@@ -18,35 +18,33 @@ jobs:
       - name: Verify generated stack and HTTPS overlay
         run: |
           node server/compose.mjs | diff -u compose.yaml -
-          docker compose --env-file .env.example -f compose.yaml -f compose.https.yaml config -q
+          docker compose --env-file .env.example config --services | grep -Fx proxy
+          docker compose --env-file .env.example -f compose.yaml config -q
       - name: Build upstream and test the server without store credentials
         run: |
           docker build -t epic-claimer:review .
           docker run --rm --network none epic-claimer:review node --test server/test.mjs
           docker run --init --rm --network none --security-opt seccomp=server/seccomp.json --security-opt no-new-privileges --cap-drop ALL -e CHROMIUM_SANDBOX=true epic-claimer:review node server/smoke.mjs /app/extension
-      - name: Exercise Telegram, desktop isolation and crash recovery
+      - name: Exercise isolated controller and browser recovery with a mock Engine
         run: |
           node server/test-compose.mjs > "$RUNNER_TEMP/test.json"
-          flags=(--project-directory . -p claimer-ci -f "$RUNNER_TEMP/test.json")
-          stack() { docker compose "${flags[@]}" --profile workers "$@"; }
+          stack() { docker compose --project-directory . -p claimer-ci -f "$RUNNER_TEMP/test.json" "$@"; }
           idle() {
             for i in {1..15}; do
-              if [ "$(stack ps --services --status running)" = claimer ]; then return; fi
+              if stack exec -T engine sh -ec 'test ! -e /trigger1/start && test ! -e /trigger2/start'; then return 0; fi
               sleep 1
             done
-            stack ps -a
+            stack logs --tail=20 controller engine
             return 1
           }
-          stack up -d claimer
-          server/launcher.sh "${flags[@]}" &
-          launcher=$!
-          trap 'kill "$launcher" || true; stack down --volumes' EXIT
+          trap 'stack down --volumes' EXIT
+          stack up -d
           idle
           stack exec -T claimer node server/check-mini.mjs
           idle
           stack exec -T claimer node server/check-desktop.mjs
           idle
-          stack start worker1
           stack kill worker1
+          stack start worker1
           stack exec -T claimer node server/check-desktop.mjs
           idle

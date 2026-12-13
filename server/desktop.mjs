@@ -6,7 +6,8 @@ export function desktop(id,slot) {
   const dir='/channels/'+slot
   async function call(action,store,key) {
     const deadline=Date.now()+45000
-    const wake='/tmp/wake-'+slot
+    const ready=dir+'/wake'
+    const wake='/wake/'+slot
     let requested=false
     try {
       for (;;) {
@@ -17,13 +18,22 @@ export function desktop(id,slot) {
           if (action==='sleep' || action==='cancel') return
           if (action==='confirm' || Date.now()>=deadline) throw error
           if (!requested) {
-            writeFileSync(wake,'',{mode:0o600})
+            // Only the bot writes the controller's signal volume. The
+            // separate IPC marker lets a worker skip boot on compose up.
             requested=true
+            rmSync(ready,{force:true})
+            writeFileSync(ready,'',{flag:'wx',mode:0o600})
+            writeFileSync(wake,'',{flag:'wx',mode:0o600})
           }
           await delay(200)
         }
       }
-    } finally { if (requested) rmSync(wake,{force:true}) }
+    } finally {
+      if (requested) {
+        rmSync(wake,{force:true})
+        rmSync(ready,{force:true})
+      }
+    }
   }
   function send(action,store,key) {
     return new Promise((resolve,reject)=>{

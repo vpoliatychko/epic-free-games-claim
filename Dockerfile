@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install --no-install-recommends -y tigervnc-standa
 COPY server/package*.json ./server/
 RUN npm ci --prefix server --omit=dev
 COPY server ./server
-RUN mkdir -p /vault /ipc && for i in $(seq 1 100); do mkdir -p /channels/$i; done && chown node:node /data /vault /ipc /channels/* && node server/prepare.mjs extension && \
+RUN mkdir -p /vault /ipc /wake && for i in $(seq 1 100); do mkdir -p /channels/$i; done && chown node:node /data /vault /ipc /wake /channels/* && node server/prepare.mjs extension && \
     dpkg-query -W -f='{"version":"${Version}"}' novnc > /usr/share/novnc/package.json
 USER node
 CMD ["node","server/bot.mjs"]

@@ -40,7 +40,7 @@ function browserFor(id) {
   return browsers.get(id)
 }
 
-const mini = miniApp({
+export const mini = miniApp({
   origin:process.env.MINI_APP_URL,token,
   allowed:id=>allowed(id,list,state.pins),
   healthy:()=>Date.now()-lastPoll<75000,
@@ -220,14 +220,17 @@ async function monitor() {
 }
 dispatch()
 void monitor()
-for (;;) {
-  try {
-    const updates = await api('getUpdates',{offset:state.offset,timeout:20,allowed_updates:['message']})
-    lastPoll=Date.now()
-    receive(state,updates,message=>authorize(message,list,state.pins),save)
-    dispatch()
-  } catch (error) {
-    log('poll_failed',undefined,error)
-    await delay(5000)
+async function poll() {
+  for (;;) {
+    try {
+      const updates = await api('getUpdates',{offset:state.offset,timeout:20,allowed_updates:['message']})
+      lastPoll=Date.now()
+      receive(state,updates,message=>authorize(message,list,state.pins),save)
+      dispatch()
+    } catch (error) {
+      log('poll_failed',undefined,error)
+      await delay(5000)
+    }
   }
 }
+void poll()

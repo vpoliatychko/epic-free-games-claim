@@ -130,3 +130,20 @@ test('worker failures release broken browsers and pause releases active profiles
   await manager.sleep()
   assert.equal(live,0)
 })
+
+import { execFileSync } from 'node:child_process'
+test('generated workers have no network, bot credentials or shared profile volumes',()=>{
+  const project=JSON.parse(execFileSync('node',[new URL('./compose.mjs',import.meta.url).pathname,'5']))
+  const seen=new Set()
+  for (let i=1;i<=5;i++) {
+    const worker=project.services['worker'+i]
+    assert.equal(worker.network_mode,'none')
+    assert.equal(worker.environment.CHROMIUM_SANDBOX,'true')
+    assert.equal(worker.environment.TELEGRAM_BOT_TOKEN,undefined)
+    assert.deepEqual(worker.cap_drop,['ALL'])
+    for (const volume of worker.volumes) {
+      assert.ok(!seen.has(volume))
+      seen.add(volume)
+    }
+  }
+})

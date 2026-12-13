@@ -1,0 +1,36 @@
+name: Server contracts
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify generated stack and HTTPS overlay
+        run: |
+          node server/compose.mjs | diff -u compose.yaml -
+          docker compose --env-file .env.example -f compose.yaml -f compose.https.yaml config -q
+      - name: Build upstream and test the server without store credentials
+        run: |
+          docker build -t epic-claimer:review .
+          docker run --rm --network none epic-claimer:review node --test server/test.mjs
+          docker run --init --rm --network none --security-opt seccomp=server/seccomp.json --security-opt no-new-privileges --cap-drop ALL -e CHROMIUM_SANDBOX=true epic-claimer:review node server/smoke.mjs /app/extension
+      - name: Exercise Telegram, desktop isolation and crash recovery
+        run: |
+          node server/test-compose.mjs > "$RUNNER_TEMP/test.json"
+          stack() { docker compose --project-directory . -p claimer-ci -f "$RUNNER_TEMP/test.json" "$@"; }
+          trap 'stack down --volumes' EXIT
+          stack run --rm claimer
+          stack run --rm claimer node server/check-desktop.mjs
+          stack kill worker1
+          stack up -d --wait worker1
+          stack run --rm claimer node server/check-desktop.mjs

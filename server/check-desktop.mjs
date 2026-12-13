@@ -1,25 +1,14 @@
 import { desktop } from './desktop.mjs'
-import { connect } from 'node:net'
-import { once } from 'node:events'
-import { chmodSync } from 'node:fs'
 import assert from 'node:assert/strict'
-process.umask(0o077)
-chmodSync('/data',0o711)
-const a = desktop('41',1,[])
-const b = desktop('42',2,[])
-try {
-  await a.active(false)
-  assert.equal((await a.status()).active,false)
-  assert.notEqual((await b.status()).active,false)
-  for (const [browser,port] of [[a,6001],[b,6002]]) {
-    const socket = connect(browser.socket)
-    assert.match(String((await once(socket,'data'))[0]),/^RFB /)
-    socket.destroy()
-    await assert.rejects(once(connect(port,'127.0.0.1'),'connect'))
+const count=Number(process.env.SLOTS)
+for (let i=1;i<=count;i++) {
+  const owner=String(41+i)
+  const worker=desktop(owner,i)
+  if (!(await worker.linked()).length) {
+    await worker.begin('steam')
+    assert.equal(await worker.end(true),'connected')
   }
-} finally { await Promise.allSettled([a.close(),b.close()]) }
-const reopened = desktop('41',1,[])
-try {
-  assert.equal((await reopened.status()).active,false)
-  console.log('Two isolated desktops and profile restart OK')
-} finally { await reopened.close().catch(()=>{}) }
+  await assert.rejects(desktop('5000',i).linked())
+  assert.equal((await worker.status()).steam.steamLoggedIn,true)
+}
+console.log('Isolated browser slots verified:',count)

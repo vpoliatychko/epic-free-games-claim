@@ -1,10 +1,33 @@
+import { rmSync,writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { request } from 'node:http'
 export function desktop(id,slot) {
   if (!Number.isInteger(slot) || slot<1) throw Error('Invalid slot')
   const dir='/channels/'+slot
-  function call(action,store,key) {
+  async function call(action,store,key) {
+    const deadline=Date.now()+45000
+    const wake='/tmp/wake-'+slot
+    let requested=false
+    try {
+      for (;;) {
+        try { return await send(action,store,key) }
+        catch(error) {
+          // Only retry failures before the request reached the worker.
+          if (!['ENOENT','ECONNREFUSED'].includes(error.code)) throw error
+          if (action==='sleep' || action==='cancel') return
+          if (action==='confirm' || Date.now()>=deadline) throw error
+          if (!requested) {
+            writeFileSync(wake,'',{mode:0o600})
+            requested=true
+          }
+          await delay(200)
+        }
+      }
+    } finally { if (requested) rmSync(wake,{force:true}) }
+  }
+  function send(action,store,key) {
     return new Promise((resolve,reject)=>{
-      const req=request({method:'POST',socketPath:dir+'/rpc',signal:AbortSignal.timeout(action==='claim'?32*60000:90000)},res=>{
+      const req=request({method:'POST',agent:false,socketPath:dir+'/rpc',signal:AbortSignal.timeout(action==='claim'?32*60000:90000)},res=>{
         let body=''
         res.on('error',reject)
         res.on('data',data=>{body+=data})

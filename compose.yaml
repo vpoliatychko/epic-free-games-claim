@@ -1,7 +1,7 @@
 {
   "services": {
     "claimer": {
-      "build": ".",
+      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
       "init": true,
       "restart": "unless-stopped",
       "user": "1000:1000",
@@ -12,6 +12,7 @@
         "no-new-privileges:true"
       ],
       "stop_grace_period": "45s",
+      "build": ".",
       "environment": {
         "SLOTS": "2",
         "CLAIM_CRON": "${CLAIM_CRON:-0 9,21 * * *}",
@@ -38,20 +39,12 @@
         "interval": "30s",
         "timeout": "5s",
         "retries": 3
-      },
-      "depends_on": {
-        "worker1": {
-          "condition": "service_healthy"
-        },
-        "worker2": {
-          "condition": "service_healthy"
-        }
       }
     },
     "worker1": {
-      "build": ".",
+      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
       "init": true,
-      "restart": "unless-stopped",
+      "restart": "no",
       "user": "1000:1000",
       "cap_drop": [
         "ALL"
@@ -61,22 +54,13 @@
         "seccomp=./server/seccomp.json"
       ],
       "stop_grace_period": "45s",
+      "profiles": [
+        "workers"
+      ],
+      "pull_policy": "never",
       "hostname": "browser1",
       "network_mode": "none",
       "shm_size": "1gb",
-      "healthcheck": {
-        "test": [
-          "CMD",
-          "node",
-          "-e",
-          "require('net').connect('/ipc/rpc').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
-        ],
-        "start_period": "10s",
-        "start_interval": "1s",
-        "interval": "30s",
-        "timeout": "4s",
-        "retries": 3
-      },
       "environment": {
         "CHROMIUM_SANDBOX": "true"
       },
@@ -90,9 +74,9 @@
       ]
     },
     "worker2": {
-      "build": ".",
+      "image": "${COMPOSE_PROJECT_NAME}-claimer:local",
       "init": true,
-      "restart": "unless-stopped",
+      "restart": "no",
       "user": "1000:1000",
       "cap_drop": [
         "ALL"
@@ -102,22 +86,13 @@
         "seccomp=./server/seccomp.json"
       ],
       "stop_grace_period": "45s",
+      "profiles": [
+        "workers"
+      ],
+      "pull_policy": "never",
       "hostname": "browser2",
       "network_mode": "none",
       "shm_size": "1gb",
-      "healthcheck": {
-        "test": [
-          "CMD",
-          "node",
-          "-e",
-          "require('net').connect('/ipc/rpc').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
-        ],
-        "start_period": "10s",
-        "start_interval": "1s",
-        "interval": "30s",
-        "timeout": "4s",
-        "retries": 3
-      },
       "environment": {
         "CHROMIUM_SANDBOX": "true"
       },

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
+import { rmSync, existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { allowed, authorize, whitelist } from './access.mjs'
 import { desktop } from './desktop.mjs'
@@ -17,7 +17,11 @@ delete process.env.TELEGRAM_BOT_TOKEN
 const list = whitelist(process.env.TELEGRAM_ALLOWLIST)
 const slots=Number(process.env.SLOTS)
 if (!Number.isInteger(slots) || slots<1) throw Error('Missing worker slots')
-for(let i=1;i<=slots;i++) gateway('/channels/'+i+'/https')
+for(let i=1;i<=slots;i++) {
+  // A Docker restart preserves /tmp, but no RPC from the previous bot is still waiting.
+  rmSync('/tmp/wake-'+i,{force:true})
+  gateway('/channels/'+i+'/https')
+}
 let lastPoll=0
 const file = '/data/state.json'
 const state = existsSync(file) ? JSON.parse(readFileSync(file)) : {users:{},pins:{}}

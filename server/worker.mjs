@@ -8,7 +8,12 @@ process.umask(0o077)
 const run=queue(1)
 const rpc='/ipc/rpc'
 const entry=new URL(process.argv[2]==='fixture'?'./fixture-worker.mjs':'./job.mjs',import.meta.url)
-let child
+let child, idle
+let requests=0
+function armIdle(ms=2500) {
+  clearTimeout(idle)
+  if (!child && !requests) idle=setTimeout(stop,ms)
+}
 
 // Keep the Playwright runtime only while a checkout or login is active.
 // The queue serializes requests, so there is at most one outstanding reply.
@@ -17,7 +22,7 @@ async function dispatch(request) {
   if (!child) {
     const job=fork(entry)
     child=job
-    job.once('exit',()=>{ if (child===job) child=undefined })
+    job.once('exit',()=>{ if (child===job) child=undefined; armIdle() })
   }
   const job=child
   const timer=setTimeout(()=>job.kill('SIGTERM'),request.action==='claim'?31*60000:85000)
@@ -42,6 +47,8 @@ async function dispatch(request) {
 }
 rmSync(rpc,{force:true})
 const server=createServer(async(req,res)=>{
+  clearTimeout(idle)
+  requests++
   try {
     let body=''
     for await(const data of req) {
@@ -53,11 +60,16 @@ const server=createServer(async(req,res)=>{
   } catch(error) {
     log('worker_request_failed',undefined,error)
     res.writeHead(500).end()
+  } finally {
+    requests--
+    armIdle()
   }
 })
 server.listen(rpc)
+armIdle(15000)
 
 function stop() {
+  clearTimeout(idle)
   server.close()
   child?.kill('SIGTERM')
 }

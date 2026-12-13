@@ -1,0 +1,12 @@
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    command: ["caddy", "reverse-proxy", "--from", "${MINI_APP_URL}", "--to", "claimer:8080"]
+    volumes:
+      - certificates:/data
+volumes:
+  certificates:

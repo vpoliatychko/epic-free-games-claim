@@ -1,0 +1,14 @@
+**
+!LICENSE
+!server/
+!server/*.mjs
+!server/package*.json
+!server/web/
+!server/web/**
+!wxt-dev-wxt/
+!wxt-dev-wxt/**
+wxt-dev-wxt/node_modules
+wxt-dev-wxt/dist
+wxt-dev-wxt/.wxt
+**/.env*
+**/*.fgc
